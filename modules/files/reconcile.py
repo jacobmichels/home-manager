@@ -191,14 +191,23 @@ def merge_values(a, b, c, missing, equal, format_name, path=""):
         return c
     if equal(c, a) or equal(b, c):
         return b
-    if isinstance(b, dict) and isinstance(c, dict) and (isinstance(a, dict) or a is missing):
+    if (
+        isinstance(b, dict)
+        and isinstance(c, dict)
+        and (isinstance(a, dict) or a is missing)
+    ):
         a = {} if a is missing else a
         result = {}
         for key in sorted(a.keys() | b.keys() | c.keys()):
             pointer = path + "/" + key.replace("~", "~0").replace("/", "~1")
             value = merge_values(
-                a.get(key, missing), b.get(key, missing), c.get(key, missing),
-                missing, equal, format_name, pointer,
+                a.get(key, missing),
+                b.get(key, missing),
+                c.get(key, missing),
+                missing,
+                equal,
+                format_name,
+                pointer,
             )
             if value is not missing:
                 result[key] = value
@@ -277,7 +286,11 @@ def merge_toml(base, live, desired):
         for key, value in after.items():
             if key in before and toml_equal(before[key], value):
                 continue
-            if key in before and isinstance(before[key], dict) and isinstance(value, dict):
+            if (
+                key in before
+                and isinstance(before[key], dict)
+                and isinstance(value, dict)
+            ):
                 update(document[key], before[key], value)
             else:
                 document[key] = value
@@ -315,8 +328,10 @@ def parse_ini(data):
                 sections[section][1].append((None, line))
             continue
         if stripped.startswith("["):
-            if not stripped.endswith("]") or not stripped[1:-1] or any(
-                c in stripped[1:-1] for c in "[]\t"
+            if (
+                not stripped.endswith("]")
+                or not stripped[1:-1]
+                or any(c in stripped[1:-1] for c in "[]\t")
             ):
                 raise Divergence("invalid INI section")
             section = stripped[1:-1]
@@ -328,7 +343,9 @@ def parse_ini(data):
         key, separator, value = body.partition("=")
         key = key.strip(" \t")
         if section is None or not separator or not key or any(c.isspace() for c in key):
-            raise Divergence("invalid INI entry; expected sectioned single-line key=value")
+            raise Divergence(
+                "invalid INI entry; expected sectioned single-line key=value"
+            )
         if key in values[section]:
             raise Divergence("duplicate INI key")
         # Leading delimiter whitespace is formatting; trailing value whitespace,
