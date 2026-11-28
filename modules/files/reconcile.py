@@ -82,6 +82,43 @@ def target(home, name):
     return path / parts[-1]
 
 
+def has_extended_metadata(fd):
+    if sys.platform != "darwin":
+        return bool(os.listxattr(fd))
+
+    # Python exposes listxattr only on Linux. Check both Darwin metadata
+    # interfaces on the open file, so a failed read cannot look like no metadata.
+    import ctypes
+
+    libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+    libc.flistxattr.argtypes = (
+        ctypes.c_int,
+        ctypes.c_void_p,
+        ctypes.c_size_t,
+        ctypes.c_int,
+    )
+    libc.flistxattr.restype = ctypes.c_ssize_t
+    size = libc.flistxattr(fd, None, 0, 0)
+    if size > 0:
+        return True
+    if size < 0:
+        error = ctypes.get_errno()
+        if error != errno.ENOTSUP:
+            raise OSError(error, os.strerror(error))
+
+    libc.acl_get_fd.argtypes = (ctypes.c_int,)
+    libc.acl_get_fd.restype = ctypes.c_void_p
+    acl = libc.acl_get_fd(fd)
+    if acl:
+        libc.acl_free.argtypes = (ctypes.c_void_p,)
+        libc.acl_free(acl)
+        return True
+    error = ctypes.get_errno()
+    if error == errno.ENOENT:
+        return False
+    raise OSError(error, os.strerror(error))
+
+
 def snapshot(path):
     try:
         before = path.lstat()
@@ -95,14 +132,6 @@ def snapshot(path):
         raise Divergence("live ownership differs from the activating user/group")
     if before.st_mode & (stat.S_ISUID | stat.S_ISGID | stat.S_ISVTX):
         raise Divergence("special permission bits are unsupported")
-    try:
-        attributes = os.listxattr(path)
-    except OSError as error:
-        if error.errno != errno.ENOTSUP:
-            raise
-        attributes = []
-    if attributes:
-        raise Divergence("extended attributes or ACLs require manual reconciliation")
 
     def identity(info):
         # Reading can update atime; it is not evidence of a concurrent edit.
@@ -123,6 +152,14 @@ def snapshot(path):
     ) as stream:
         if identity(os.fstat(stream.fileno())) != identity(before):
             raise Divergence("live file changed while being opened")
+        try:
+            if has_extended_metadata(stream.fileno()):
+                raise Divergence(
+                    "extended attributes or ACLs require manual reconciliation"
+                )
+        except OSError as error:
+            if error.errno != errno.ENOTSUP:
+                raise
         data = stream.read()
     if identity(before) != identity(path.lstat()):
         raise Divergence("live file changed while being read")
@@ -768,10 +805,10 @@ def export_conflict(home, old, new, filename):
         if data is None:
             continue
         with (workspace / filename).open("xb") as stream:
-            os.chmod(stream.fileno(), 0o600)
+            os.fchmod(stream.fileno(), 0o600)
             stream.write(data)
     with workspace.with_suffix(".json").open("x") as stream:
-        os.chmod(stream.fileno(), 0o600)
+        os.fchmod(stream.fileno(), 0o600)
         json.dump(metadata, stream)
     print(
         f"Conflict workspace: {workspace}\n"
