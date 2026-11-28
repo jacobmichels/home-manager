@@ -1,4 +1,4 @@
-"""Run with python3 -m unittest discover -s tests/modules/files -p '*_test.py'."""
+"""Run with python3 tests/modules/files/reconcile_test.py."""
 import importlib.util
 import contextlib
 import io
@@ -10,6 +10,32 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest import mock
+from urllib.parse import quote
+
+# The standalone runner may use host Python. The integration derivation
+# already supplies tomlkit and can run this file outside the checkout.
+if (
+    __name__ == "__main__"
+    and importlib.util.find_spec("tomlkit") is None
+    and "RECONCILE_TEST_FLAKE" not in os.environ
+):
+    checkout = Path(__file__).resolve().parents[3]
+    env = dict(os.environ, RECONCILE_TEST_FLAKE="path:" + quote(str(checkout)))
+    os.execvpe(
+        "nix",
+        [
+            "nix", "shell", "--impure", "--expr",
+            """
+            let
+              flake = builtins.getFlake (builtins.getEnv "RECONCILE_TEST_FLAKE");
+              pkgs = flake.inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
+            in
+            pkgs.python3.withPackages (ps: [ ps.tomlkit ])
+            """,
+            "--command", "python3", "-B", *sys.argv,
+        ],
+        env,
+    )
 
 spec = importlib.util.spec_from_file_location(
     "reconcile", os.environ.get("RECONCILE_MODULE") or
@@ -29,15 +55,17 @@ class Reconciliation(unittest.TestCase):
 
     def test_filesystem_without_xattrs_can_reconcile(self):
         self.live.write_bytes(b"local text\n")
-        with mock.patch.object(r.os, "listxattr", side_effect=OSError(r.errno.ENOTSUP, "unsupported")):
+        with mock.patch.object(r.os, "listxattr", create=True,
+                               side_effect=OSError(r.errno.ENOTSUP, "unsupported")):
             self.assertEqual(r.snapshot(self.live)["data"], r.encode(b"local text\n"))
 
     def test_xattr_read_failures_and_existing_attributes_still_stop(self):
         self.live.write_bytes(b"local text\n")
-        with mock.patch.object(r.os, "listxattr", side_effect=PermissionError(r.errno.EACCES, "denied")):
+        with mock.patch.object(r.os, "listxattr", create=True,
+                               side_effect=PermissionError(r.errno.EACCES, "denied")):
             with self.assertRaises(PermissionError):
                 r.snapshot(self.live)
-        with mock.patch.object(r.os, "listxattr", return_value=["user.keep"]):
+        with mock.patch.object(r.os, "listxattr", create=True, return_value=["user.keep"]):
             with self.assertRaises(r.Divergence):
                 r.snapshot(self.live)
 

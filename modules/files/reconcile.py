@@ -82,6 +82,27 @@ def target(home, name):
     return path / parts[-1]
 
 
+def has_xattrs(path):
+    if hasattr(os, "listxattr"):
+        return bool(os.listxattr(path))
+
+    # Darwin's listxattr returns the size of the attribute names when the
+    # buffer is NULL. CPython exposes os.listxattr only on Linux.
+    if sys.platform == "darwin":
+        import ctypes
+
+        listxattr = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True).listxattr
+        listxattr.argtypes = (ctypes.c_char_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int)
+        listxattr.restype = ctypes.c_ssize_t
+        size = listxattr(os.fsencode(path), None, 0, 0)
+        if size == -1:
+            error = ctypes.get_errno()
+            raise OSError(error, os.strerror(error), path)
+        return size > 0
+
+    raise Divergence("extended attribute inspection is unavailable")
+
+
 def snapshot(path):
     try:
         before = path.lstat()
@@ -96,11 +117,11 @@ def snapshot(path):
     if before.st_mode & (stat.S_ISUID | stat.S_ISGID | stat.S_ISVTX):
         raise Divergence("special permission bits are unsupported")
     try:
-        attributes = os.listxattr(path)
+        attributes = has_xattrs(path)
     except OSError as error:
         if error.errno != errno.ENOTSUP:
             raise
-        attributes = []
+        attributes = False
     if attributes:
         raise Divergence("extended attributes or ACLs require manual reconciliation")
 

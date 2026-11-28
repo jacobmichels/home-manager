@@ -312,9 +312,11 @@ managed fragments, recursive directories, and automatic Nix updates are out of s
 
 ## Tests
 
+The standalone Python suite uses the checkout's pinned Nixpkgs Python
+environment if the current interpreter lacks `tomlkit`.
+
 ```sh
-# Use Python with tomlkit installed (the integration derivation supplies it).
-PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests/modules/files -p '*_test.py' -v
+PYTHONDONTWRITEBYTECODE=1 python3 tests/modules/files/reconcile_test.py -v
 nix-build tests/modules/files/reconciliation-integration.nix --no-out-link
 ```
 
