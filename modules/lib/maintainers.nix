@@ -392,6 +392,12 @@
     github = "mainrs";
     githubId = 5113257;
   };
+  master-hax = {
+    name = "Vivek Revankar";
+    email = "vivek@master-hax.com";
+    github = "master-hax";
+    githubId = 17506434;
+  };
   mforster = {
     name = "Michael Forster";
     email = "email@michael-forster.de";
@@ -445,6 +451,12 @@
     email = "nate@natecox.dev";
     github = "natecox";
     githubId = 2782695;
+  };
+  NicoWeio = {
+    name = "Nicolai Weitkemper";
+    email = "kontakt@nicolaiweitkemper.de";
+    github = "NicoWeio";
+    githubId = 12870528;
   };
   NitroSniper = {
     name = "Nitro Sniper";
@@ -586,11 +598,6 @@
     email = "saymon.nicho@pucp.edu.pe";
     github = "superflash41";
     githubId = 102434258;
-  };
-  typeparameter = {
-    name = "Drew Davis";
-    github = "typeparameter";
-    githubId = 9686215;
   };
   vidhanio = {
     name = "Vidhan Bhatt";
