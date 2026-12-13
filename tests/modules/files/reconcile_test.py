@@ -22,24 +22,53 @@ class Reconciliation(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        # Match the resolved generation paths used for managed symlinks (/var on macOS).
+        self.root = Path(self.temp.name).resolve()
         self.home = self.root / "home"
         self.home.mkdir()
         self.live = self.home / "config"
 
     def test_filesystem_without_xattrs_can_reconcile(self):
         self.live.write_bytes(b"local text\n")
-        with mock.patch.object(r.os, "listxattr", side_effect=OSError(r.errno.ENOTSUP, "unsupported")):
+        with mock.patch.object(r, "list_xattrs", side_effect=OSError(r.errno.ENOTSUP, "unsupported")):
             self.assertEqual(r.snapshot(self.live)["data"], r.encode(b"local text\n"))
 
     def test_xattr_read_failures_and_existing_attributes_still_stop(self):
         self.live.write_bytes(b"local text\n")
-        with mock.patch.object(r.os, "listxattr", side_effect=PermissionError(r.errno.EACCES, "denied")):
+        with mock.patch.object(r, "list_xattrs", side_effect=PermissionError(r.errno.EACCES, "denied")):
             with self.assertRaises(PermissionError):
                 r.snapshot(self.live)
-        with mock.patch.object(r.os, "listxattr", return_value=["user.keep"]):
+        with mock.patch.object(r, "list_xattrs", return_value=["user.keep"]):
             with self.assertRaises(r.Divergence):
                 r.snapshot(self.live)
+
+    def test_only_darwin_can_ignore_provenance(self):
+        self.live.write_bytes(b"old")
+        names = ["com.apple.provenance"]
+        with mock.patch.object(r, "list_xattrs", return_value=names):
+            if sys.platform == "darwin":
+                self.assertEqual(r.snapshot(self.live)["data"], r.encode(b"old"))
+            else:
+                with self.assertRaises(r.Divergence):
+                    r.snapshot(self.live)
+            names.append("com.apple.quarantine")
+            with self.assertRaises(r.Divergence):
+                r.snapshot(self.live)
+
+    @unittest.skipUnless(sys.platform == "darwin", "Darwin metadata")
+    def test_darwin_metadata_blocks_replacement(self):
+        old = self.generation("old", b"old")
+        new = self.generation("new", b"new")
+        self.activate("", old)
+        plan = r.check(self.home, old, new)
+        subprocess.run(["/usr/bin/xattr", "-w", "user.keep", "value", self.live], check=True)
+        with self.assertRaisesRegex(r.Divergence, "extended attributes"):
+            r.apply(self.home, plan)
+        subprocess.run(["/usr/bin/xattr", "-d", "user.keep", self.live], check=True)
+        subprocess.run(["/bin/chmod", "+a", "everyone allow read", self.live], check=True)
+        with self.assertRaisesRegex(r.Divergence, "ACLs"):
+            r.check(self.home, old, new)
+        self.assertEqual(self.live.read_bytes(), b"old")
 
     def generation(self, name, text, mutable=True, filename="config"):
         gen = self.root / name
