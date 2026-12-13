@@ -82,6 +82,62 @@ def target(home, name):
     return path / parts[-1]
 
 
+if sys.platform == "darwin":
+    import ctypes
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.acl_get_fd.argtypes = [ctypes.c_int]
+    libc.acl_get_fd.restype = ctypes.c_void_p
+    libc.acl_free.argtypes = [ctypes.c_void_p]
+    libc.flistxattr.argtypes = [
+        ctypes.c_int, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int
+    ]
+    libc.flistxattr.restype = ctypes.c_ssize_t
+
+
+def list_xattrs(fd):
+    if sys.platform != "darwin":
+        return os.listxattr(fd)
+
+    # Darwin Python lacks os.listxattr. Ask libSystem for the NUL-separated
+    # names, not the values. Fail closed if the list grows between calls.
+    size = libc.flistxattr(fd, None, 0, 0)
+    if size < 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
+    if not size:
+        return []
+    names = ctypes.create_string_buffer(size)
+    length = libc.flistxattr(fd, names, size, 0)
+    if length < 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
+    return [os.fsdecode(name) for name in names.raw[:length].split(b"\0") if name]
+
+
+def check_metadata(fd):
+    if sys.platform == "darwin":
+        # Unlike Linux, Darwin does not expose ACLs as extended attributes.
+        acl = libc.acl_get_fd(fd)
+        if acl:
+            libc.acl_free(acl)
+            raise Divergence("ACLs require manual reconciliation")
+        code = ctypes.get_errno()
+        if code != errno.ENOENT:  # No ACL on this open file.
+            raise OSError(code, os.strerror(code))
+    try:
+        attributes = list_xattrs(fd)
+    except OSError as error:
+        if error.errno != errno.ENOTSUP:
+            raise
+        attributes = []
+    # macOS itself tags even the temporary files we create and rename.
+    if sys.platform == "darwin":
+        attributes = [name for name in attributes if name != "com.apple.provenance"]
+    if attributes:
+        raise Divergence("extended attributes or ACLs require manual reconciliation")
+
+
 def snapshot(path):
     try:
         before = path.lstat()
@@ -95,14 +151,6 @@ def snapshot(path):
         raise Divergence("live ownership differs from the activating user/group")
     if before.st_mode & (stat.S_ISUID | stat.S_ISGID | stat.S_ISVTX):
         raise Divergence("special permission bits are unsupported")
-    try:
-        attributes = os.listxattr(path)
-    except OSError as error:
-        if error.errno != errno.ENOTSUP:
-            raise
-        attributes = []
-    if attributes:
-        raise Divergence("extended attributes or ACLs require manual reconciliation")
 
     def identity(info):
         # Reading can update atime; it is not evidence of a concurrent edit.
@@ -123,6 +171,7 @@ def snapshot(path):
     ) as stream:
         if identity(os.fstat(stream.fileno())) != identity(before):
             raise Divergence("live file changed while being opened")
+        check_metadata(stream.fileno())
         data = stream.read()
     if identity(before) != identity(path.lstat()):
         raise Divergence("live file changed while being read")
