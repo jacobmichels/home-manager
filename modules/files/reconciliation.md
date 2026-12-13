@@ -27,9 +27,11 @@ Exclusions are exact HOME-relative target paths, not file attribute names or
 globs. They change the default only; an explicit per-file `true` still wins.
 Nonempty exclusions are reported during evaluation. The default is strict:
 unsupported files do not silently fall back to symlinks. Audit directories,
-binary sources, recursive/force entries, and structural links such as systemd
-`.wants` links before opting in globally. Build and run the desired generation's
-`reconcile --check` before switching. Existing managed symlinks migrate at
+binary sources, recursive/force entries, and structural links before opting
+in globally. For example, exclude systemd `.wants` links and the directory
+managed by `targets.darwin.linkApps` (default `Applications/Home Manager Apps`).
+Build and run the desired generation's `reconcile --check` before switching.
+Existing managed symlinks migrate at
 activation; unexpected live files still cause divergence. Disabling the global
 default later does not automatically convert writable files back to symlinks.
 
@@ -191,10 +193,10 @@ remaining live file is adopted using the same no-baseline rules. Home Manager's
 ordinary backup settings and permanent `force`
 settings do not bypass conflicts.
 
-Both standalone `home-manager switch` and the NixOS Home Manager module execute
-the same activation package and use the current-generation GC root. This check
-therefore applies in both modes. It does not make an entire NixOS system switch
-transactional, nor undo profile changes already performed by an external driver.
+Standalone `home-manager switch` and the NixOS and nix-darwin Home Manager
+modules execute the same activation package and use the current-generation GC
+root. This check applies in all three modes. It does not make an entire system
+switch transactional or undo profile changes made by an external driver.
 
 ## Safety limits
 
@@ -305,6 +307,11 @@ behavior.
 Unix permission bits are preserved on replacement. Existing regular files with
 different ownership from the activating user/group, special permission bits,
 ACLs, or extended attributes are rejected rather than losing that metadata.
+On macOS, the reconciler checks ACLs separately from extended attributes on
+the open file descriptor. The one exception is `com.apple.provenance`, which
+macOS can add even to newly staged files. The OS manages that tag; the
+reconciler does not copy it. Other attributes, including `com.apple.quarantine`,
+still block replacement.
 
 The manifest and separate reconciliation helper allow additional strategies
 later without changing normal file generation. Structured formats other than JSON, TOML, and the supported INI subset,
@@ -315,7 +322,8 @@ managed fragments, recursive directories, and automatic Nix updates are out of s
 ```sh
 # Use Python with tomlkit installed (the integration derivation supplies it).
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests/modules/files -p '*_test.py' -v
-nix-build tests/modules/files/reconciliation-integration.nix --no-out-link
+# Runs on Linux and macOS with this branch's locked Nixpkgs.
+nix build --no-link .#integration-test-files-reconciliation
 ```
 
 The integration derivation is also registered as `files-reconciliation` in
