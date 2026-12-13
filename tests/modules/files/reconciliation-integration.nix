@@ -1,17 +1,23 @@
-# Run: nix-build tests/modules/files/reconciliation-integration.nix --no-out-link
+# Run: nix build --no-link .#integration-test-files-reconciliation
 {
   pkgs ? import <nixpkgs> { },
 }:
 let
+  python = pkgs.python3.withPackages (ps: [ ps.tomlkit ]);
+  base = {
+    home.username = "hm-test";
+    home.homeDirectory = "/homeless-shelter";
+    home.stateVersion = "25.05";
+    manual.manpages.enable = false;
+    # The font hook writes to home.homeDirectory, not the test's temporary $HOME.
+    disabledModules = [ ../../../modules/targets/darwin/fonts.nix ];
+  };
   make =
     text: mutable:
     (import ../../../modules {
       inherit pkgs;
       configuration = {
-        home.username = "hm-test";
-        home.homeDirectory = "/homeless-shelter";
-        home.stateVersion = "25.05";
-        manual.manpages.enable = false;
+        imports = [ base ];
         home.file.config = {
           enable = text != null;
           text = if text == null then "" else text;
@@ -31,10 +37,7 @@ let
     (import ../../../modules {
       inherit pkgs;
       configuration = {
-        home.username = "hm-test";
-        home.homeDirectory = "/homeless-shelter";
-        home.stateVersion = "25.05";
-        manual.manpages.enable = false;
+        imports = [ base ];
         xdg.configFile."gtk-3.0/settings.ini" = {
           text = "[Settings]\ngtk-font-name=${font}\n";
           reconciliation.enable = true;
@@ -47,14 +50,13 @@ let
     (import ../../../modules {
       inherit pkgs;
       configuration = {
-        home.username = "hm-test";
-        home.homeDirectory = "/homeless-shelter";
-        home.stateVersion = "25.05";
-        manual.manpages.enable = false;
+        imports = [ base ];
         home.fileReconciliation.enable = true;
         home.fileReconciliation.exclude = [
           ".config/global/excluded"
           ".config/global/reopted"
+          # Darwin's linkApps creates a directory link, not a writable file.
+          "Applications/Home Manager Apps"
         ];
         home.file.config.text = "global default\n";
         home.file."./normalized".text = "normalized target\n";
@@ -104,7 +106,7 @@ let
       ${cfg.home.activation.linkGeneration.data}
       ${cfg.home.activation.onFilesChange.data}
       if [[ ! -v DRY_RUN ]]; then
-        ${pkgs.python3.withPackages (ps: [ ps.tomlkit ])}/bin/python3 ${../../../modules/files/reconcile.py} finish "$HOME" <<< "$reconciliationPlan"
+        ${python}/bin/python3 ${../../../modules/files/reconcile.py} finish "$HOME" <<< "$reconciliationPlan"
       fi
     '';
 in
@@ -126,7 +128,7 @@ pkgs.runCommand "reconciliation-integration"
       pkgs.gettext
       pkgs.gnused
       pkgs.gnugrep
-      (pkgs.python3.withPackages (ps: [ ps.tomlkit ]))
+      python
     ];
   }
   ''
