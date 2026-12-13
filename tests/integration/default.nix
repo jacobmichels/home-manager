@@ -13,8 +13,12 @@ let
       hostPkgs = pkgs; # the Nixpkgs package set used outside the VMs
     };
 
-  tests = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+  # These run activation scripts in temporary homes, without a NixOS VM.
+  fileTests = {
     files-reconciliation = import ../modules/files/reconciliation-integration.nix { inherit pkgs; };
+  };
+
+  vmTests = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
     home-with-symbols = runTest ./standalone/home-with-symbols.nix;
     kitty = runTest ./standalone/kitty.nix;
     mu = runTest ./standalone/mu;
@@ -30,5 +34,7 @@ let
     standalone-standard-basics = runTest ./standalone/standard-basics.nix;
     dconf = runTest ./standalone/dconf.nix;
   };
+
+  tests = fileTests // vmTests;
 in
 tests // { all = pkgs.linkFarm "all" tests; }
